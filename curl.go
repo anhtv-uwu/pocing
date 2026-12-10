@@ -2,6 +2,9 @@ package main
 
 import (
 	"bytes"
+	"compress/flate"
+	"compress/gzip"
+	"compress/zlib"
 	"crypto/tls"
 	"encoding/base64"
 	"fmt"
@@ -13,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/andybalholm/brotli"
 )
 
 // The curl front end: turn a curl command line (typed after --, or pasted
@@ -26,22 +31,23 @@ import (
 type headerKV struct{ k, v string }
 
 type curlOptions struct {
-	method   string
-	headers  []headerKV
-	data     [][]byte
-	dataJoin bool // several -d parts, curl joins them with &
-	user     string
-	cookie   string
-	ua       string
-	referer  string
-	insecure bool
-	follow   bool
-	head     bool
-	get      bool
-	jsonBody bool
-	http11   bool
-	maxTime  float64 // seconds; 0 = default
-	urls     []string
+	method     string
+	headers    []headerKV
+	data       [][]byte
+	dataJoin   bool // several -d parts, curl joins them with &
+	user       string
+	cookie     string
+	ua         string
+	referer    string
+	insecure   bool
+	follow     bool
+	head       bool
+	get        bool
+	jsonBody   bool
+	http11     bool
+	compressed bool
+	maxTime    float64 // seconds; 0 = default
+	urls       []string
 }
 
 // tokenizeShell splits a pasted shell command into words the way the shells
@@ -293,7 +299,9 @@ func parseCurlArgs(args []string) (*curlOptions, error) {
 			o.get = true
 		case "http1.1":
 			o.http11 = true
-		case "http2", "http2-prior-knowledge", "compressed", "s", "silent", "S", "show-error", "i", "include", "v", "verbose":
+		case "compressed":
+			o.compressed = true
+		case "http2", "http2-prior-knowledge", "s", "silent", "S", "show-error", "i", "include", "v", "verbose":
 			// Accepted and without effect on what is captured.
 		case "max-time":
 			v, err := next(&i, a, attached)
@@ -308,7 +316,7 @@ func parseCurlArgs(args []string) (*curlOptions, error) {
 		case "o", "output", "O", "remote-name":
 			return nil, fmt.Errorf("curl flag -o writes the body to a file; pocing captures it into the bundle instead, drop %s", a)
 		default:
-			return nil, fmt.Errorf("unsupported curl flag %q (pocing understands -X -H -d --json -u -b -A -e -k -L -I -G --max-time)", a)
+			return nil, fmt.Errorf("unsupported curl flag %q (pocing understands -X -H -d --json -u -b -A -e -k -L -I -G --compressed --max-time)", a)
 		}
 	}
 	if len(o.urls) == 0 {
@@ -343,8 +351,11 @@ func (o *curlOptions) body() []byte {
 // then the user's), with the protocol the server actually answered in.
 func captureCurl(o *curlOptions) ([]captured, error) {
 	tr := &http.Transport{
-		Proxy:              http.ProxyFromEnvironment,
-		DisableCompression: true, // keep bodies byte-identical to the wire
+		Proxy: http.ProxyFromEnvironment,
+		// The transport must not add or undo compression on its own;
+		// dumpCurlResponse decodes Content-Encoding explicitly, the
+		// way Burp's message editor displays a response decoded.
+		DisableCompression: true,
 		ForceAttemptHTTP2:  !o.http11,
 	}
 	if o.insecure {
@@ -415,6 +426,10 @@ func captureCurl(o *curlOptions) ([]captured, error) {
 			if req.Header.Get("Accept") == "" && !o.jsonBody {
 				req.Header.Set("Accept", "*/*")
 			}
+			if o.compressed && req.Header.Get("Accept-Encoding") == "" {
+				// Only offer encodings the capture can decode again.
+				req.Header.Set("Accept-Encoding", "gzip, deflate, br")
+			}
 			if o.jsonBody {
 				if req.Header.Get("Content-Type") == "" {
 					req.Header.Set("Content-Type", "application/json")
@@ -483,14 +498,22 @@ func sepStr(rawQuery, sep string) string {
 }
 
 // dumpCurlResponse renders the response as Burp lists one it received: the
-// body de-chunked (Go's transport already decoded the framing) under its
-// real Content-Length, instead of the chunk-size lines a literal re-dump
-// of the wire bytes would leave in the middle of the evidence.
+// body de-chunked (Go's transport already decoded the framing) and with
+// any Content-Encoding decoded — Burp's message editor shows a gzipped
+// page as readable text, never as wire bytes — under its real
+// Content-Length, instead of the chunk-size lines a literal re-dump of
+// the wire bytes would leave in the middle of the evidence.
 func dumpCurlResponse(resp *http.Response) ([]byte, error) {
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, err
+	}
+	decoded := false
+	if len(body) > 0 {
+		if plain, ok := decodeContentEncoding(resp.Header, body); ok {
+			body, decoded = plain, true
+		}
 	}
 	proto := resp.Proto
 	if proto == "HTTP/2.0" {
@@ -502,6 +525,9 @@ func dumpCurlResponse(resp *http.Response) ([]byte, error) {
 	for k := range resp.Header {
 		if strings.EqualFold(k, "Content-Length") || strings.EqualFold(k, "Transfer-Encoding") {
 			continue
+		}
+		if decoded && strings.EqualFold(k, "Content-Encoding") {
+			continue // the body below is no longer under that encoding
 		}
 		keys = append(keys, k)
 	}
@@ -541,6 +567,9 @@ func dumpCurlRequest(req *http.Request, o *curlOptions, proto string, body []byt
 	if ac := req.Header.Get("Accept"); ac != "" {
 		write("Accept", ac)
 	}
+	if ae := req.Header.Get("Accept-Encoding"); ae != "" {
+		write("Accept-Encoding", ae)
+	}
 	for _, h := range o.headers {
 		if seen[strings.ToLower(h.k)] {
 			continue
@@ -559,4 +588,65 @@ func dumpCurlRequest(req *http.Request, o *curlOptions, proto string, body []byt
 	}
 	b.WriteString("\r\n")
 	return append([]byte(b.String()), body...)
+}
+
+// decodeContentEncoding undoes a response's Content-Encoding layers
+// (gzip, deflate, brotli). Every layer must decode — an encoding pocing
+// cannot undo, or bytes that do not decode, keep the body exactly as it
+// arrived rather than half-decoded.
+func decodeContentEncoding(h http.Header, body []byte) ([]byte, bool) {
+	var encs []string
+	for _, v := range h.Values("Content-Encoding") {
+		for _, e := range strings.Split(v, ",") {
+			if e = strings.ToLower(strings.TrimSpace(e)); e != "" {
+				encs = append(encs, e)
+			}
+		}
+	}
+	out, changed := body, false
+	for i := len(encs) - 1; i >= 0; i-- { // encodings apply in listed order
+		plain, ok := decodeOneEncoding(encs[i], out)
+		if !ok {
+			return body, false
+		}
+		if encs[i] != "identity" {
+			changed = true
+		}
+		out = plain
+	}
+	return out, changed
+}
+
+func decodeOneEncoding(enc string, b []byte) ([]byte, bool) {
+	var r io.Reader
+	switch enc {
+	case "identity":
+		return b, true
+	case "gzip", "x-gzip":
+		gr, err := gzip.NewReader(bytes.NewReader(b))
+		if err != nil {
+			return b, false
+		}
+		defer gr.Close()
+		r = gr
+	case "deflate":
+		// The spec says zlib wrapping; plenty of servers send raw DEFLATE.
+		if zr, err := zlib.NewReader(bytes.NewReader(b)); err == nil {
+			plain, err := io.ReadAll(zr)
+			zr.Close()
+			if err == nil {
+				return plain, true
+			}
+		}
+		r = flate.NewReader(bytes.NewReader(b))
+	case "br":
+		r = brotli.NewReader(bytes.NewReader(b))
+	default:
+		return b, false
+	}
+	plain, err := io.ReadAll(r)
+	if err != nil {
+		return b, false
+	}
+	return plain, true
 }

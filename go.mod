@@ -9,4 +9,7 @@ require (
 	golang.org/x/text v0.20.0
 )
 
-require github.com/dlclark/regexp2 v1.11.4 // indirect
+require (
+	github.com/andybalholm/brotli v1.3.0 // indirect
+	github.com/dlclark/regexp2 v1.11.4 // indirect
+)

@@ -30,7 +30,7 @@ compatibility with upstream imports; the executable is named `pocing`.
 - **Word wrap** — wrap long lines with continuation indicators; wraps automatically rather than cropping
 - **HTTP evidence mode** — side-by-side Request / Response pane that mimics Burp Suite's message editor, so evidence reads like a Burp screenshot
 - **Repeater video mode** — a chain of captures becomes a screen-recording-style clip: the cursor clicks each Repeater tab, scrolls long messages, clicks Send, waits out a drawn network delay, and the response lands (Burp light theme)
-- **`pocing curl`** — performs a curl command and appends the raw exchange, binary-safe and timed, to a compressed `.poc.zip` bundle that `pocing video --bundle` plays back
+- **`pocing curl`** — performs a curl command and appends the raw exchange, binary-safe and timed, to a compressed `.poc.zip` bundle that `pocing video --bundle` plays back; encoded response bodies are stored decoded, the way Burp's message editor shows them
 - **Stdin support** — pipe code directly without creating a temp file
 - **Self-contained binary** — JetBrains Mono, DejaVu Sans Mono, Inter and Symbols Nerd Font are embedded; no runtime dependencies
 
@@ -280,7 +280,7 @@ pocing curl [-o chain.poc.zip] [--name label] [--new] -- <curl arguments>
 pocing curl --from-file copy-as-curl.txt
 ```
 
-Instead of saving captures by hand, perform them: `pocing curl` runs the command (the flags a tester pastes most: `-X -H -d --json -u -b -A -e -k -L -I -G --max-time`; an unknown flag is named in an error, never silently dropped) and appends the raw exchange — binary bodies byte for byte — as the next step of a **bundle**, one compressed `.poc.zip` holding a `manifest.json` and every step's `NN-request.http` / `NN-response.http`. Redirects followed with `-L` become one step per hop, and the time the exchange really took is stored as the step's `delay_ms`, so the video waits as long as your network did. `--from-file` reads a pasted "Copy as cURL" whole, quotes, line continuations and `$'…'` escapes included. Then one command plays the chain:
+Instead of saving captures by hand, perform them: `pocing curl` runs the command (the flags a tester pastes most: `-X -H -d --json -u -b -A -e -k -L -I -G --compressed --max-time`; an unknown flag is named in an error, never silently dropped) and appends the raw exchange — binary bodies byte for byte, except that a `Content-Encoding` of gzip, deflate or brotli is always decoded before storage, exactly as Burp's message editor presents it, with no flag needed — as the next step of a **bundle**, one compressed `.poc.zip` holding a `manifest.json` and every step's `NN-request.http` / `NN-response.http`. Redirects followed with `-L` become one step per hop, and the time the exchange really took is stored as the step's `delay_ms`, so the video waits as long as your network did. `--from-file` reads a pasted "Copy as cURL" whole, quotes, line continuations and `$'…'` escapes included. Then one command plays the chain:
 
 ```bash
 pocing curl -o chain.poc.zip --new -- https://api.example.com/login -H 'Content-Type: application/json' --json '{"user":"a","pass":"b"}'
