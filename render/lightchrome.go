@@ -56,6 +56,20 @@ func viewport(vlines []visualLine, cfg *Config) ([]visualLine, *scrollState) {
 			last = i
 		}
 	}
+	// An explicit scroll position (a still opened mid-message, one frame of
+	// a scrolling video) beats the highlight-centred default.
+	if cfg.ScrollLine > 0 {
+		start := len(vlines) - n
+		for i, vl := range vlines {
+			if !vl.isGap && vl.lineNum >= cfg.ScrollLine {
+				start = i
+				break
+			}
+		}
+		start = max(0, min(start, len(vlines)-n))
+		end := min(start+n+1, len(vlines))
+		return vlines[start:end], &scrollState{total: len(vlines), start: start, visible: n}
+	}
 	start := 0
 	switch {
 	case first < 0, last < n:
@@ -121,9 +135,13 @@ func drawLightFooter(img *image.NRGBA, l *layout, ui UIColors) {
 		drawArrow(img, x0+24, float64(top)+46, dir, fg)
 	}
 
-	// The search field runs to the panel's right edge, keeping a margin, and
-	// never narrower than the magnifier needs.
+	// The search field runs toward the panel's right edge, keeping a margin
+	// and room for the match count Burp shows after it, and is never
+	// narrower than the magnifier needs.
 	fieldR := min(lightFooterFieldR, w-lightFooterFieldP)
+	if reserve := 46 + textWidth(l.uiFace, "0 highlights") + 24; w-reserve > lightFooterFieldL+lightFooterFieldW {
+		fieldR = min(fieldR, w-reserve)
+	}
 	fieldR = max(fieldR, lightFooterFieldL+lightFooterFieldW)
 
 	// Search field.
@@ -135,6 +153,12 @@ func drawLightFooter(img *image.NRGBA, l *layout, ui UIColors) {
 	mx, my := float64(fieldR-26), float64(top)+44
 	strokeCircle(img, mx, my, 9, 2.6, fg)
 	strokeLine(img, mx-6.5, my+6.5, mx-14, my+14, 2.8, fg)
+
+	// The match count Burp keeps right of the field; the search here is
+	// always empty, so it reads 0. Drawn only where the panel leaves room.
+	if fieldR+46+textWidth(l.uiFace, "0 highlights") < w {
+		inkLeft(img, l.uiFace, "0 highlights", fieldR+46, top+56, ui.TabText)
+	}
 }
 
 // inkLeft draws s with its ink starting exactly at x.
@@ -170,26 +194,32 @@ func drawArrow(img *image.NRGBA, cx, cy, dir float64, c color.NRGBA) {
 
 // drawGearIcon is an outlined eight-tooth gear with a round hub.
 func drawGearIcon(img *image.NRGBA, cx, cy float64, c color.NRGBA) {
+	drawGearIconR(img, cx, cy, 20.5, c)
+}
+
+// gearEdge is the cog's outline radius at angle a: trapezoid teeth with
+// rounded flanks between root (inner) and tip (outer).
+func gearEdge(a, inner, outer float64) float64 {
 	const teeth = 8
-	outer, inner, hub := 20.5, 16.0, 6.5
+	ph := math.Mod(a*teeth/(2*math.Pi)+100.25, 1) // tooth phase
+	t := math.Abs(ph-0.5) * 2                     // 0 at tooth centre, 1 at the gap centre
+	switch {
+	case t < 0.4:
+		return outer
+	case t < 0.75:
+		return inner + (outer-inner)*(0.5+0.5*math.Cos(math.Pi*(t-0.4)/0.35))
+	}
+	return inner
+}
+
+// drawGearIconR is drawGearIcon at a chosen outer radius; the Repeater
+// toolbar's gear button carries a smaller cog than the footer does.
+func drawGearIconR(img *image.NRGBA, cx, cy, outer float64, c color.NRGBA) {
+	inner, hub := outer*16.0/20.5, outer*6.5/20.5
 	b := image.Rect(int(cx-outer-2), int(cy-outer-2), int(cx+outer+3), int(cy+outer+3))
-	// Signed distance to the gear outline, sampled 4x4 per pixel.
 	inside := func(x, y float64) bool {
 		dx, dy := x-cx, y-cy
-		r := math.Hypot(dx, dy)
-		a := math.Atan2(dy, dx)
-		ph := math.Mod(a*teeth/(2*math.Pi)+100.25, 1) // tooth phase
-		edge := inner
-		// Trapezoid teeth with rounded flanks.
-		t := math.Abs(ph-0.5) * 2 // 0 at tooth centre, 1 at the gap centre
-		switch {
-		case t < 0.4:
-			edge = outer
-		case t < 0.75:
-			// Rounded flank: a quarter-cosine from tip to root.
-			edge = inner + (outer-inner)*(0.5+0.5*math.Cos(math.Pi*(t-0.4)/0.35))
-		}
-		return r <= edge
+		return math.Hypot(dx, dy) <= gearEdge(math.Atan2(dy, dx), inner, outer)
 	}
 	ring := func(x, y float64) bool {
 		r := math.Hypot(x-cx, y-cy)
@@ -219,6 +249,31 @@ func drawGearIcon(img *image.NRGBA, cx, cy float64, c color.NRGBA) {
 			}
 			if hits > 0 {
 				img.SetNRGBA(x, y, mix(img.NRGBAAt(x, y), c, float64(hits)/16))
+			}
+		}
+	}
+}
+
+// drawGearFilledR is the solid cog Burp's Repeater toolbar button carries:
+// a filled silhouette with a round hole, where the footer gear is an outline.
+func drawGearFilledR(img *image.NRGBA, cx, cy, outer float64, c color.NRGBA) {
+	inner, hub := outer*0.78, outer*0.36
+	b := image.Rect(int(cx-outer-2), int(cy-outer-2), int(cx+outer+3), int(cy+outer+3))
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			hits := 0
+			for sy := 0; sy < 3; sy++ {
+				for sx := 0; sx < 3; sx++ {
+					fx := float64(x) + (float64(sx)+0.5)/3
+					fy := float64(y) + (float64(sy)+0.5)/3
+					dx, dy := fx-cx, fy-cy
+					if r := math.Hypot(dx, dy); r >= hub && r <= gearEdge(math.Atan2(dy, dx), inner, outer) {
+						hits++
+					}
+				}
+			}
+			if hits > 0 && image.Pt(x, y).In(img.Rect) {
+				img.SetNRGBA(x, y, mix(img.NRGBAAt(x, y), c, float64(hits)/9))
 			}
 		}
 	}

@@ -206,7 +206,8 @@ func TestHTTPIsAlwaysBurp(t *testing.T) {
 var httpConfigFields = []string{
 	"Request", "Response", "RequestHL", "ResponseHL", "Mark",
 	"RequestLines", "ResponseLines", "Context", "WrapWidth", "Dark", "Bold",
-	"RawHTML", "MaxRows", "RequestCaret", "ResponseCaret",
+	"RawHTML", "MaxRows", "RequestCaret", "ResponseCaret", "MinHeight",
+	"RequestScroll", "ResponseScroll",
 }
 
 // --mark and --context have to compose: the literal is what you have, and the

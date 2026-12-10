@@ -178,6 +178,52 @@ func TestBurpTabs(t *testing.T) {
 	}
 }
 
+func TestBurpTabsGraphQL(t *testing.T) {
+	labels := func(tabs []burpTab) []string {
+		out := []string{}
+		for _, tb := range tabs {
+			out = append(out, tb.label)
+		}
+		return out
+	}
+	has := func(msg, label string) bool {
+		for _, l := range labels(burpTabs("Request", msg)) {
+			if l == label {
+				return true
+			}
+		}
+		return false
+	}
+	yes := map[string]string{
+		"json query":      "POST /graphql HTTP/1.1\nContent-Type: application/json\n\n{\"query\":\"query { user { name } }\",\"variables\":{}}",
+		"json bare set":   "POST /api HTTP/1.1\nContent-Type: application/json\n\n{\"query\":\"{ me { id } }\"}",
+		"json batch":      "POST /graphql HTTP/1.1\nContent-Type: application/json\n\n[{\"query\":\"mutation { login }\"}]",
+		"graphql ctype":   "POST /graphql HTTP/1.1\nContent-Type: application/graphql\n\nquery { me }",
+		"get query param": "GET /graphql?query=%7Bme%7Bid%7D%7D HTTP/1.1\nHost: x\n\n",
+	}
+	for name, msg := range yes {
+		if !has(msg, "GraphQL") {
+			t.Errorf("%s should gain the GraphQL tab, got %v", name, labels(burpTabs("Request", msg)))
+		}
+	}
+	no := map[string]string{
+		"json search":   "POST /search HTTP/1.1\nContent-Type: application/json\n\n{\"query\":\"shoes\",\"page\":1}",
+		"plain post":    "POST /login HTTP/1.1\nContent-Type: application/x-www-form-urlencoded\n\nuser=a&pass=b",
+		"graphql empty": "POST /graphql HTTP/1.1\nContent-Type: application/json\n\n{\"query\":\"\"}",
+	}
+	for name, msg := range no {
+		if has(msg, "GraphQL") {
+			t.Errorf("%s must not gain the GraphQL tab, got %v", name, labels(burpTabs("Request", msg)))
+		}
+	}
+	// The response panel never gains GraphQL; it gains an enabled Render
+	// for images as well as markup.
+	img := burpTabs("Response", "HTTP/1.1 200 OK\nContent-Type: image/png\n\nPNG")
+	if img[len(img)-1].label != "Render" || img[len(img)-1].disabled {
+		t.Errorf("Render should be enabled for an image body, got %+v", img)
+	}
+}
+
 func TestIsHTML(t *testing.T) {
 	yes := []string{
 		"HTTP/1.1 200 OK\nContent-Type: text/html; charset=utf-8\n",

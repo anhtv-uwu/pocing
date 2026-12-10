@@ -1,11 +1,14 @@
 package render
 
 import (
+	"encoding/json"
 	"fmt"
 	"image"
 	"image/draw"
+	"net/url"
 	"os"
 	"regexp"
+	"strings"
 
 	"github.com/anhtv-uwu/pocing/highlight"
 )
@@ -51,6 +54,14 @@ type HTTPConfig struct {
 	// Caret lines for the current-line band in the request and response
 	// (0 = line 1, negative = none).
 	RequestCaret, ResponseCaret int
+	// MinHeight pads both panels to at least this height. A video of several
+	// Repeater tabs needs every frame the same size, the way a real Burp
+	// window does not resize when a shorter message is shown.
+	MinHeight int
+	// RequestScroll and ResponseScroll are the logical lines each capped
+	// panel starts at, like an editor scrolled mid-message (0 = top, or
+	// centred on the highlights).
+	RequestScroll, ResponseScroll int
 }
 
 // themeFor is the Burp palette an HTTP render uses.
@@ -134,12 +145,14 @@ func RenderHTTP(cfg *HTTPConfig) (*image.NRGBA, error) {
 		Lines: reqLines, Title: "Request", HighlightLines: reqHL,
 		Theme: theme, Wrap: true, WrapWidth: wrapCols, HTTPMode: true,
 		Bold: cfg.Bold, MaxRows: maxRows, CaretLine: cfg.RequestCaret,
+		MinHeight: cfg.MinHeight, ScrollLine: cfg.RequestScroll,
 		httpTabs: burpTabs("Request", cfg.Request),
 	}
 	res := &Config{
 		Lines: resLines, Title: "Response", HighlightLines: resHL,
 		Theme: theme, Wrap: true, WrapWidth: wrapCols, HTTPMode: true,
 		Bold: cfg.Bold, MaxRows: maxRows, CaretLine: cfg.ResponseCaret,
+		MinHeight: cfg.MinHeight, ScrollLine: cfg.ResponseScroll,
 		httpTabs: burpTabs("Response", cfg.Response),
 	}
 
@@ -156,6 +169,35 @@ func RenderHTTP(cfg *HTTPConfig) (*image.NRGBA, error) {
 		pane = composeHTTP(reqImg, resImg, theme.UI)
 	}
 	return pane, nil
+}
+
+// HTTPVisualRows counts the wrapped rows each panel would show before any
+// viewport cap — how far a reader (or a scrolling video) can travel. Line
+// specs in cfg narrow the document first, exactly as RenderHTTP does.
+func HTTPVisualRows(cfg *HTTPConfig) (reqRows, resRows int, err error) {
+	theme := cfg.themeFor()
+	wrapCols := cfg.WrapWidth
+	if wrapCols <= 0 {
+		wrapCols = httpDefaultCols
+		if theme.BurpLayout {
+			wrapCols = lightWrapCols
+		}
+	}
+	rows := func(src, name string, spec []int) (int, error) {
+		lines, err := tokenizeHTTP(src, name, theme, cfg.RawHTML)
+		if err != nil {
+			return 0, err
+		}
+		lines = highlight.FilterLines(lines, spec)
+		return len(buildVisualLinesMode(lines, wrapCols, theme.BurpLayout)), nil
+	}
+	if reqRows, err = rows(cfg.Request, "request.http", cfg.RequestLines); err != nil {
+		return 0, 0, err
+	}
+	if resRows, err = rows(cfg.Response, "response.http", cfg.ResponseLines); err != nil {
+		return 0, 0, err
+	}
+	return reqRows, resRows, nil
 }
 
 // renderPair renders both panels at the same height, so the shorter one's
@@ -238,13 +280,137 @@ var htmlRe = regexp.MustCompile(`(?i)content-type:[ \t]*text/html|<!doctype[ \t]
 // isHTML reports whether a response body is markup Burp could render.
 func isHTML(message string) bool { return htmlRe.MatchString(message) }
 
-// burpTabs is the view strip Burp shows above a message editor. Burp adds an
-// editor tab per detected payload type, so a request bearing a JWT gets one.
+// imageRe recognises image responses, which Burp's Render view also draws.
+var imageRe = regexp.MustCompile(`(?i)content-type:[ \t]*image/`)
+
+// canRender reports whether Burp's Render tab has anything to show: HTML or
+// image content, per its own documentation.
+func canRender(message string) bool { return isHTML(message) || imageRe.MatchString(message) }
+
+// graphqlQueryRe pulls the quoted "query" value out of a JSON-ish blob, for
+// bodies (multipart operations) that are not JSON as a whole.
+var graphqlQueryRe = regexp.MustCompile(`"query"\s*:\s*("(?:[^"\\]|\\.)*")`)
+
+// looksGraphQL reports whether text opens like a GraphQL document: a bare
+// selection set or an operation/fragment keyword.
+func looksGraphQL(s string) bool {
+	s = strings.TrimSpace(s)
+	for strings.HasPrefix(s, "#") { // leading comment lines
+		i := strings.IndexByte(s, '\n')
+		if i < 0 {
+			return false
+		}
+		s = strings.TrimSpace(s[i+1:])
+	}
+	if strings.HasPrefix(s, "{") {
+		return true
+	}
+	for _, kw := range []string{"query", "mutation", "subscription", "fragment"} {
+		if s == kw || strings.HasPrefix(s, kw+" ") || strings.HasPrefix(s, kw+"{") ||
+			strings.HasPrefix(s, kw+"(") || strings.HasPrefix(s, kw+"\n") || strings.HasPrefix(s, kw+"\t") {
+			return true
+		}
+	}
+	return false
+}
+
+// jsonHasGraphQLQuery reports whether a JSON value — one request object or
+// a batch of them — carries a GraphQL "query" string, possibly nested in
+// the graphql-multipart "operations" field.
+func jsonHasGraphQLQuery(v any) bool {
+	switch t := v.(type) {
+	case map[string]any:
+		if q, ok := t["query"].(string); ok && looksGraphQL(q) {
+			return true
+		}
+		if ops, ok := t["operations"]; ok {
+			return jsonHasGraphQLQuery(ops)
+		}
+	case []any:
+		for _, e := range t {
+			if jsonHasGraphQLQuery(e) {
+				return true
+			}
+		}
+	case string:
+		var inner any
+		return json.Unmarshal([]byte(t), &inner) == nil && jsonHasGraphQLQuery(inner)
+	}
+	return false
+}
+
+// isGraphQL reports whether Burp would detect a GraphQL request here and
+// add its GraphQL editor tab: an application/graphql body, a JSON (or
+// batched / multipart-operations) body carrying a query, or a query
+// parameter in the URL or form body holding one.
+func isGraphQL(message string) bool {
+	head, body, _ := strings.Cut(message, "\r\n\r\n")
+	if body == "" {
+		head, body, _ = strings.Cut(message, "\n\n")
+	}
+	lowerHead := strings.ToLower(head)
+	ctype := ""
+	for _, ln := range strings.FieldsFunc(lowerHead, func(r rune) bool { return r == '\n' || r == '\r' }) {
+		if v, ok := strings.CutPrefix(ln, "content-type:"); ok {
+			ctype = strings.TrimSpace(v)
+		}
+	}
+	if strings.Contains(ctype, "application/graphql") {
+		return looksGraphQL(body)
+	}
+	if trimmed := strings.TrimSpace(body); strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+		var v any
+		if json.Unmarshal([]byte(trimmed), &v) == nil && jsonHasGraphQLQuery(v) {
+			return true
+		}
+	}
+	if strings.Contains(ctype, "multipart/") {
+		// The operations field carries the JSON among the mime parts.
+		if m := graphqlQueryRe.FindStringSubmatch(body); m != nil {
+			var q string
+			if json.Unmarshal([]byte(m[1]), &q) == nil && looksGraphQL(q) {
+				return true
+			}
+		}
+	}
+	// GET-style: ?query=... in the request target, or a form field.
+	target := ""
+	if first, _, _ := strings.Cut(head, "\n"); len(strings.Fields(first)) >= 2 {
+		target = strings.Fields(first)[1]
+	}
+	_, rawQuery, _ := strings.Cut(target, "?")
+	for _, raw := range []string{rawQuery, body} {
+		if vals, err := url.ParseQuery(raw); err == nil {
+			if q := vals.Get("query"); q != "" && looksGraphQL(q) {
+				return true
+			}
+			if ops := vals.Get("operations"); ops != "" && jsonHasGraphQLQueryString(ops) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func jsonHasGraphQLQueryString(s string) bool {
+	var v any
+	return json.Unmarshal([]byte(s), &v) == nil && jsonHasGraphQLQuery(v)
+}
+
+// burpTabs is the view strip Burp shows above a message editor. Beyond the
+// Pretty/Raw/Hex defaults (plus Render on responses), Burp adds an editor
+// tab per detected payload type: a GraphQL tab when it detects a GraphQL
+// request, and — with the JWT Editor extension installed, as on most
+// testers' Burps — a JSON Web Token tab when the request bears a JWT.
 func burpTabs(panel, message string) []burpTab {
 	tabs := []burpTab{{label: "Pretty"}, {label: "Raw"}, {label: "Hex"}}
 	if panel == "Response" {
-		// Render only works on markup, so Burp greys it out for anything else.
-		return append(tabs, burpTab{label: "Render", disabled: !isHTML(message)})
+		// Render only works on markup and images, so Burp greys it out
+		// for anything else.
+		return append(tabs, burpTab{label: "Render", disabled: !canRender(message)})
+	}
+	if isGraphQL(message) {
+		tabs = append(tabs, burpTab{label: "GraphQL"})
 	}
 	if jwtRe.MatchString(message) {
 		tabs = append(tabs, burpTab{label: "JSON Web Token"})

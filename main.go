@@ -9,11 +9,13 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/alecthomas/kong"
 	"github.com/anhtv-uwu/pocing/highlight"
 	"github.com/anhtv-uwu/pocing/render"
+	"github.com/anhtv-uwu/pocing/video"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -111,13 +113,54 @@ type HTTPCmd struct {
 	MaxLines  int      `name:"max-lines" default:"32" help:"Visible rows per panel; longer panels get a Burp-style scrollbar (0 = show everything)."`
 	CaretReq  int      `name:"caret-r" default:"1" help:"Request line carrying Burp's grey current-line band (0 = none)."`
 	CaretRes  int      `name:"caret-s" default:"1" help:"Response line carrying Burp's grey current-line band (0 = none)."`
+	ScrollReq int      `name:"scroll-r" default:"0" help:"Request line the view starts at, like a scrolled editor (0 = top or the highlights)."`
+	ScrollRes int      `name:"scroll-s" default:"0" help:"Response line the view starts at, like a scrolled editor (0 = top or the highlights)."`
 	Output    string   `short:"o" default:"output.png" help:"Output PNG file path."`
 }
 
+// VideoCmd records a chain of captures as a Burp Repeater screen recording:
+// the cursor clicks each tab in turn, clicks Send, waits out a drawn network
+// delay, and the response streams in. Burp's light theme only, for now.
+type VideoCmd struct {
+	Manifest    string   `name:"manifest" help:"JSON sequence file: {\"steps\":[{\"request\":\"…\",\"response\":\"…\"}]}."`
+	Dir         string   `name:"dir" help:"Folder of 01-request.http/01-response.http pairs, played in order."`
+	Pair        []string `name:"pair" sep:"none" help:"One request,response pair. Repeatable, in tab order."`
+	Bundle      string   `name:"bundle" help:"A .poc.zip bundle from pocing curl."`
+	NR          string   `name:"nr" help:"Request lines to show on every step, e.g. 1-20,30 (default: each step's own nr, else all)."`
+	NS          string   `name:"ns" help:"Response lines to show on every step, e.g. 1-20,30 (default: each step's own ns, else all)."`
+	NoScroll    bool     `name:"no-scroll" help:"Never scroll long messages; the view stays at each step's scroll_r/scroll_s."`
+	Output      string   `short:"o" default:"poc.gif" help:"Output file (.gif or .mp4), or a folder with --format frames."`
+	Format      string   `name:"format" help:"gif, mp4 or frames (default: from the output extension, else gif)."`
+	FPS         int      `name:"fps" default:"30" help:"Frames per second."`
+	Seed        int64    `name:"seed" default:"0" help:"Random seed for cursor and timing (0 = draw one and print it)."`
+	MinDelay    int      `name:"min-delay" default:"450" help:"Fastest network wait, in milliseconds."`
+	MaxDelay    int      `name:"max-delay" default:"2000" help:"Slowest network wait, in milliseconds."`
+	Speed       float64  `name:"speed" default:"1" help:"Playback speed: 2 plays everything twice as fast."`
+	Scale       float64  `name:"scale" default:"0.75" help:"Output size against the 2x render (0.5 = Burp at 1x, 1 = full retina, sharpest)."`
+	WrapWidth   int      `name:"wrap-width" default:"0" help:"Columns per panel (default: 71; minimum 20)."`
+	MaxLines    int      `name:"max-lines" default:"32" help:"Visible rows per panel (0 = show everything)."`
+	Bold        bool     `name:"bold" help:"Draw message text in DejaVu Sans Mono Bold."`
+	RawHTML     bool     `name:"raw-html" help:"Show HTML bodies as sent instead of Burp's Pretty view."`
+	ClickRipple bool     `name:"click-ripple" help:"Stamp an expanding ring on each click."`
+	FFmpeg      string   `name:"ffmpeg" help:"ffmpeg binary for MP4 output (default: ffmpeg on PATH)."`
+}
+
+// CurlCmd performs a curl command and appends the raw exchange to a pocing
+// bundle, ready for `pocing video --bundle`.
+type CurlCmd struct {
+	Output   string   `short:"o" default:"chain.poc.zip" help:"Bundle to write or append to."`
+	FromFile string   `name:"from-file" help:"Read the curl command from this file (a pasted 'Copy as cURL')."`
+	Name     string   `name:"name" help:"Tab label for the captured step (default: numbered)."`
+	New      bool     `name:"new" help:"Start a fresh bundle instead of appending."`
+	Args     []string `arg:"" passthrough:"" optional:"" help:"The curl arguments, after --."`
+}
+
 var cli struct {
-	Snap    SnapCmd `cmd:"" default:"withargs" help:"Render a code file as a PNG screenshot."`
-	HTTP    HTTPCmd `cmd:"http" help:"Render HTTP request/response evidence (side-by-side)."`
-	Version bool    `short:"v" name:"version" help:"Print version and exit."`
+	Snap    SnapCmd  `cmd:"" default:"withargs" help:"Render a code file as a PNG screenshot."`
+	HTTP    HTTPCmd  `cmd:"http" help:"Render HTTP request/response evidence (side-by-side)."`
+	Video   VideoCmd `cmd:"video" help:"Record a request/response chain as a Burp Repeater video (light theme)."`
+	Curl    CurlCmd  `cmd:"curl" help:"Run a curl command and capture the exchange into a bundle for pocing video."`
+	Version bool     `short:"v" name:"version" help:"Print version and exit."`
 }
 
 // version is set by GoReleaser via -ldflags "-X main.version=..."
@@ -144,9 +187,19 @@ func main() {
 		os.Exit(0)
 	}
 
-	switch ctx.Command() {
+	// ctx.Command() includes positional placeholders ("curl <args>"), so
+	// dispatch on its first word.
+	command := ""
+	if f := strings.Fields(ctx.Command()); len(f) > 0 {
+		command = f[0]
+	}
+	switch command {
 	case "http":
 		runHTTP(&cli.HTTP)
+	case "video":
+		runVideo(&cli.Video)
+	case "curl":
+		runCurl(&cli.Curl)
 	default:
 		runSnap(&cli.Snap)
 	}
@@ -328,21 +381,23 @@ func runHTTP(cmd *HTTPCmd) {
 	}
 
 	img, err := render.RenderHTTP(&render.HTTPConfig{
-		Request:       reqText,
-		Response:      resText,
-		RequestHL:     reqHL,
-		ResponseHL:    resHL,
-		Mark:          decodeArgs(cmd.Mark),
-		RequestLines:  parseLineSpec("--nr", cmd.ReqLines),
-		ResponseLines: parseLineSpec("--ns", cmd.ResLines),
-		Context:       cmd.Context,
-		WrapWidth:     cmd.WrapWidth,
-		Dark:          dark,
-		Bold:          cmd.Bold,
-		RawHTML:       cmd.RawHTML,
-		MaxRows:       maxRows,
-		RequestCaret:  caret(cmd.CaretReq),
-		ResponseCaret: caret(cmd.CaretRes),
+		Request:        reqText,
+		Response:       resText,
+		RequestHL:      reqHL,
+		ResponseHL:     resHL,
+		Mark:           decodeArgs(cmd.Mark),
+		RequestLines:   parseLineSpec("--nr", cmd.ReqLines),
+		ResponseLines:  parseLineSpec("--ns", cmd.ResLines),
+		Context:        cmd.Context,
+		WrapWidth:      cmd.WrapWidth,
+		Dark:           dark,
+		Bold:           cmd.Bold,
+		RawHTML:        cmd.RawHTML,
+		MaxRows:        maxRows,
+		RequestCaret:   caret(cmd.CaretReq),
+		ResponseCaret:  caret(cmd.CaretRes),
+		RequestScroll:  cmd.ScrollReq,
+		ResponseScroll: cmd.ScrollRes,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "pocing: render: %v\n", err)
@@ -350,6 +405,227 @@ func runHTTP(cmd *HTTPCmd) {
 	}
 
 	writePNG(img, cmd.Output)
+}
+
+func runVideo(cmd *VideoCmd) {
+	fail := func(format string, args ...any) {
+		fmt.Fprintf(os.Stderr, "pocing: "+format+"\n", args...)
+		os.Exit(1)
+	}
+	modes := 0
+	for _, on := range []bool{cmd.Manifest != "", cmd.Dir != "", len(cmd.Pair) > 0, cmd.Bundle != ""} {
+		if on {
+			modes++
+		}
+	}
+	if modes != 1 {
+		fail("video needs exactly one of --manifest, --dir, --pair or --bundle")
+	}
+
+	var steps []video.Step
+	if cmd.Bundle != "" {
+		loaded, err := video.LoadBundle(cmd.Bundle)
+		if err != nil {
+			fail("video: %v", err)
+		}
+		steps = loaded
+		for i := range steps {
+			steps[i].Request = decode([]byte(steps[i].Request))
+			steps[i].Response = decode([]byte(steps[i].Response))
+		}
+	} else {
+		var specs []video.StepSpec
+		var err error
+		switch {
+		case cmd.Manifest != "":
+			specs, err = video.LoadManifest(cmd.Manifest)
+		case cmd.Dir != "":
+			specs, err = video.LoadDir(cmd.Dir)
+		default:
+			specs, err = video.ParsePairs(cmd.Pair)
+		}
+		if err != nil {
+			fail("video: %v", err)
+		}
+		steps = make([]video.Step, len(specs))
+		for i, sp := range specs {
+			reqSrc, err := os.ReadFile(sp.RequestPath)
+			if err != nil {
+				fail("read request: %v", err)
+			}
+			resSrc, err := os.ReadFile(sp.ResponsePath)
+			if err != nil {
+				fail("read response: %v", err)
+			}
+			steps[i] = video.Step{
+				Name: sp.Name, Request: decode(reqSrc), Response: decode(resSrc),
+				DelayMs: sp.DelayMs,
+				NR:      sp.NR, NS: sp.NS, ScrollR: sp.ScrollR, ScrollS: sp.ScrollS,
+			}
+		}
+	}
+	for i := range steps {
+		if cmd.NR != "" && steps[i].NR == "" {
+			steps[i].NR = cmd.NR
+		}
+		if cmd.NS != "" && steps[i].NS == "" {
+			steps[i].NS = cmd.NS
+		}
+		if strings.TrimSpace(steps[i].Request) == "" || strings.TrimSpace(steps[i].Response) == "" {
+			fail("step %d: request and response must both be non-empty", i+1)
+		}
+	}
+
+	format := strings.ToLower(cmd.Format)
+	if format == "" {
+		switch strings.ToLower(filepath.Ext(cmd.Output)) {
+		case ".mp4":
+			format = "mp4"
+		default:
+			format = "gif"
+		}
+	}
+	if format != "gif" && format != "mp4" && format != "frames" {
+		fail("--format %q: want gif, mp4 or frames", cmd.Format)
+	}
+	if format == "mp4" {
+		if _, err := video.FFmpegAvailable(cmd.FFmpeg); err != nil {
+			fail("MP4 output needs ffmpeg: %v (install ffmpeg, or write a .gif instead)", err)
+		}
+	}
+	if cmd.MinDelay < 0 || cmd.MaxDelay < 0 {
+		fail("--min-delay and --max-delay must not be negative")
+	}
+	maxRows := cmd.MaxLines
+	switch {
+	case maxRows == 0:
+		maxRows = -1
+	case maxRows < 0:
+		fail("--max-lines must be 0 or positive")
+	case maxRows < 5:
+		maxRows = 5
+	}
+
+	// GIF and MP4 are written beside their destination and renamed over it,
+	// the same promise writePNG makes: a failed run never replaces a good
+	// clip with a truncated one.
+	var enc video.Encoder
+	var tmpFile *os.File
+	var tmpName string
+	switch format {
+	case "frames":
+		enc = video.NewFramesEncoder(cmd.Output)
+	case "mp4":
+		tmp, err := os.CreateTemp(filepath.Dir(cmd.Output), ".pocing-*.mp4")
+		if err != nil {
+			fail("create output: %v", err)
+		}
+		tmpName = tmp.Name()
+		tmp.Close()
+		enc = video.NewMP4Encoder(tmpName, cmd.FFmpeg, cmd.FPS)
+	default:
+		tmp, err := os.CreateTemp(filepath.Dir(cmd.Output), ".pocing-*.gif")
+		if err != nil {
+			fail("create output: %v", err)
+		}
+		tmpFile, tmpName = tmp, tmp.Name()
+		enc = video.NewGIFEncoder(tmp, cmd.FPS)
+	}
+	cleanup := func() {
+		if tmpFile != nil {
+			tmpFile.Close()
+		}
+		if tmpName != "" {
+			os.Remove(tmpName)
+		}
+	}
+
+	stats, err := video.Generate(enc, steps, video.Config{
+		FPS: cmd.FPS, Seed: cmd.Seed,
+		MinDelay: time.Duration(cmd.MinDelay) * time.Millisecond,
+		MaxDelay: time.Duration(cmd.MaxDelay) * time.Millisecond,
+		Speed:    cmd.Speed, Scale: cmd.Scale,
+		WrapWidth: clampWrapWidthFor(cmd.WrapWidth, true, render.BurpLightTheme),
+		MaxRows:   maxRows,
+		Bold:      cmd.Bold, RawHTML: cmd.RawHTML, ClickRipple: cmd.ClickRipple, NoScroll: cmd.NoScroll,
+		Progress: func(msg string) { fmt.Fprintf(os.Stderr, "pocing: video: %s\n", msg) },
+	})
+	if err == nil {
+		err = enc.Close()
+	}
+	if err != nil {
+		cleanup()
+		fail("video: %v", err)
+	}
+	if tmpFile != nil {
+		if err := tmpFile.Close(); err != nil {
+			cleanup()
+			fail("write output: %v", err)
+		}
+		tmpFile = nil
+	}
+	if tmpName != "" {
+		if err := os.Rename(tmpName, cmd.Output); err != nil {
+			cleanup()
+			fail("save output: %v", err)
+		}
+	}
+	fmt.Printf("pocing: wrote %s (%d frames, %s, %dx%d, seed %d)\n",
+		cmd.Output, stats.Frames, stats.Duration.Round(time.Millisecond), stats.Width, stats.Height, stats.Seed)
+}
+
+func runCurl(cmd *CurlCmd) {
+	fail := func(format string, args ...any) {
+		fmt.Fprintf(os.Stderr, "pocing: "+format+"\n", args...)
+		os.Exit(1)
+	}
+	args := cmd.Args
+	if cmd.FromFile != "" {
+		if len(args) > 0 {
+			fail("curl takes either --from-file or curl arguments after --, not both")
+		}
+		src, err := os.ReadFile(cmd.FromFile)
+		if err != nil {
+			fail("read curl command: %v", err)
+		}
+		toks, err := tokenizeShell(decode(src))
+		if err != nil {
+			fail("parse %s: %v", cmd.FromFile, err)
+		}
+		args = toks
+	}
+	opts, err := parseCurlArgs(args)
+	if err != nil {
+		fail("curl: %v", err)
+	}
+	caps, err := captureCurl(opts)
+	if len(caps) > 0 {
+		steps := make([]video.BundleStep, len(caps))
+		for i, c := range caps {
+			name := cmd.Name
+			if name != "" && len(caps) > 1 {
+				name = fmt.Sprintf("%s-%d", name, i+1)
+			}
+			steps[i] = video.BundleStep{
+				StepSpec: video.StepSpec{Name: name, DelayMs: c.ms},
+				Request:  c.request, Response: c.response,
+			}
+			fmt.Printf("pocing: %s -> %s (%dms)\n", c.url, c.status, c.ms)
+		}
+		var total int
+		if cmd.New {
+			err = video.WriteBundle(cmd.Output, steps)
+			total = len(steps)
+		} else {
+			total, err = video.AppendBundle(cmd.Output, steps)
+		}
+		if err == nil {
+			fmt.Printf("pocing: %s now holds %d step(s); play it with: pocing video --bundle %s -o poc.gif\n", cmd.Output, total, cmd.Output)
+		}
+	}
+	if err != nil {
+		fail("curl: %v", err)
+	}
 }
 
 // resolveLineSpec picks which lines to render: --context expands around each

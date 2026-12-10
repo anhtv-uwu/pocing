@@ -1,0 +1,52 @@
+HTTP/1.1 200 OK
+Content-Type: application/json
+X-Request-Id: 77aa10c4-0d2e-4f61-9c33-5b90e2d41f08
+
+{
+  "data": {
+    "viewer": {
+      "id": 1042,
+      "email": "service@web-app.example.com",
+      "role": "service",
+      "organizations": [
+        {
+          "id": "org_01",
+          "name": "example-prod",
+          "plan": "enterprise",
+          "seats": 250
+        },
+        {
+          "id": "org_02",
+          "name": "example-staging",
+          "plan": "team",
+          "seats": 40
+        },
+        {
+          "id": "org_03",
+          "name": "example-dr",
+          "plan": "enterprise",
+          "seats": 250
+        }
+      ],
+      "apiKeys": [
+        {
+          "id": "key_9f27",
+          "name": "ci-deployer",
+          "scopes": [
+            "read:users",
+            "write:admin"
+          ],
+          "lastUsedAt": "2026-12-10T07:36:41Z"
+        },
+        {
+          "id": "key_51f7",
+          "name": "backup-job",
+          "scopes": [
+            "read:users"
+          ],
+          "lastUsedAt": "2026-12-09T23:02:10Z"
+        }
+      ]
+    }
+  }
+}

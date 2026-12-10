@@ -1,0 +1,31 @@
+GET /api/v1/users/me?include=profile%2Croles%2Cpermissions%2Csessions%2Cdevices%2Caudit-trail HTTP/1.1
+Host: api.example.com
+User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36
+Accept: application/json, text/plain, */*
+Accept-Language: en-GB,en;q=0.9,vi;q=0.8
+Accept-Encoding: gzip, deflate, br
+Authorization: Bearer eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ3ZWJfYXBwIn0
+Cookie: session=9f27ac51be04d3a8c1e5f6802b4d7a9e; prefs=theme%3Dlight%26lang%3Den; tracking_id=trk_8f42ac09de17b350c4a6e91f02bd77aa; last_workspace=ws_51f7e9a077c1; feature_flags=graphql%3Don%26new_repeater%3Don; device_id=dev_04c2f1a9b8e74d05a3c6; consent=analytics%3Dfalse%26marketing%3Dfalse; csrf_token=8b1d0c2241aa4cd29f0e2c71aa09bb17
+Sec-Ch-Ua: "Chromium";v="131", "Not_A Brand";v="24"
+Sec-Ch-Ua-Mobile: ?0
+Sec-Ch-Ua-Platform: "macOS"
+Sec-Fetch-Site: same-origin
+Sec-Fetch-Mode: cors
+Sec-Fetch-Dest: empty
+Referer: https://app.example.com/settings/profile?tab=security&next=%2Fapi-keys
+Origin: https://app.example.com
+X-Request-Id: 51f7e9a0-77c1-4b9e-8d03-19fe42cd8810
+X-Workspace-Id: ws_51f7e9a077c1
+X-Client-Version: web/4.8.2
+X-Client-Platform: macos-chrome
+X-Device-Id: dev_04c2f1a9b8e74d05a3c6
+X-Session-Trace: trace_77aa10c40d2e4f61
+X-Feature-Flags: graphql, new-repeater, session-devices
+X-Api-Version: 2026-11-01
+X-Correlation-Id: corr_19fe42cd8810
+X-Debug-Session: dbg_04c2f1a9
+Cache-Control: no-cache
+Pragma: no-cache
+Priority: u=1, i
+Connection: keep-alive
+

@@ -1,0 +1,59 @@
+HTTP/1.1 200 OK
+Content-Type: text/html; charset=utf-8
+X-Request-Id: 77aa10c4-0d2e-4f61-9c33-5b90e2d41f08
+Cache-Control: no-store
+
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Admin dashboard</title>
+    <link rel="stylesheet" href="/static/admin.css">
+  </head>
+  <body>
+    <header>
+      <h1>Workspaces</h1>
+      <nav>
+        <a href="/admin/users">Users</a>
+        <a href="/admin/api-keys">API keys</a>
+        <a href="/admin/audit">Audit log</a>
+      </nav>
+    </header>
+    <main>
+      <table>
+        <tr><th>Id</th><th>Name</th><th>State</th></tr>
+        <tr><td>1</td><td>workspace-01</td><td>active</td></tr>
+        <tr><td>2</td><td>workspace-02</td><td>active</td></tr>
+        <tr><td>3</td><td>workspace-03</td><td>active</td></tr>
+        <tr><td>4</td><td>workspace-04</td><td>active</td></tr>
+        <tr><td>5</td><td>workspace-05</td><td>active</td></tr>
+        <tr><td>6</td><td>workspace-06</td><td>active</td></tr>
+        <tr><td>7</td><td>workspace-07</td><td>active</td></tr>
+        <tr><td>8</td><td>workspace-08</td><td>active</td></tr>
+        <tr><td>9</td><td>workspace-09</td><td>active</td></tr>
+        <tr><td>10</td><td>workspace-10</td><td>active</td></tr>
+        <tr><td>11</td><td>workspace-11</td><td>active</td></tr>
+        <tr><td>12</td><td>workspace-12</td><td>active</td></tr>
+        <tr><td>13</td><td>workspace-13</td><td>active</td></tr>
+        <tr><td>14</td><td>workspace-14</td><td>active</td></tr>
+        <tr><td>15</td><td>workspace-15</td><td>active</td></tr>
+        <tr><td>16</td><td>workspace-16</td><td>active</td></tr>
+        <tr><td>17</td><td>workspace-17</td><td>active</td></tr>
+        <tr><td>18</td><td>workspace-18</td><td>active</td></tr>
+        <tr><td>19</td><td>workspace-19</td><td>active</td></tr>
+        <tr><td>20</td><td>workspace-20</td><td>active</td></tr>
+        <tr><td>21</td><td>workspace-21</td><td>active</td></tr>
+        <tr><td>22</td><td>workspace-22</td><td>active</td></tr>
+        <tr><td>23</td><td>workspace-23</td><td>active</td></tr>
+        <tr><td>24</td><td>workspace-24</td><td>active</td></tr>
+        <tr><td>25</td><td>workspace-25</td><td>active</td></tr>
+        <tr><td>26</td><td>workspace-26</td><td>active</td></tr>
+        <tr><td>27</td><td>workspace-27</td><td>active</td></tr>
+        <tr><td>28</td><td>workspace-28</td><td>active</td></tr>
+        <tr><td>29</td><td>workspace-29</td><td>active</td></tr>
+        <tr><td>30</td><td>workspace-30</td><td>active</td></tr>
+      </table>
+    </main>
+    <footer>internal build 2026.11</footer>
+  </body>
+</html>

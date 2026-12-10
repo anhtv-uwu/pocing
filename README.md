@@ -29,6 +29,8 @@ compatibility with upstream imports; the executable is named `pocing`.
 - **Code captions** — `-L` adds a strip stating what the code image proves, drawn outside the window so it never reads as something the tool under test printed
 - **Word wrap** — wrap long lines with continuation indicators; wraps automatically rather than cropping
 - **HTTP evidence mode** — side-by-side Request / Response pane that mimics Burp Suite's message editor, so evidence reads like a Burp screenshot
+- **Repeater video mode** — a chain of captures becomes a screen-recording-style clip: the cursor clicks each Repeater tab, scrolls long messages, clicks Send, waits out a drawn network delay, and the response lands (Burp light theme)
+- **`pocing curl`** — performs a curl command and appends the raw exchange, binary-safe and timed, to a compressed `.poc.zip` bundle that `pocing video --bundle` plays back
 - **Stdin support** — pipe code directly without creating a temp file
 - **Self-contained binary** — JetBrains Mono, DejaVu Sans Mono, Inter and Symbols Nerd Font are embedded; no runtime dependencies
 
@@ -148,6 +150,7 @@ Message text is DejaVu Sans Mono (Menlo's freely licensed Bitstream Vera ancesto
 | `--raw-html` | Show HTML bodies as sent instead of Burp's re-indented Pretty view |
 | `--max-lines` | Visible rows per panel, default 32; longer panels get a scrollbar and the view centres on highlights (`0` = show everything) |
 | `--caret-r` / `--caret-s` | Line carrying the grey current-line band in the request / response (default 1; `0` = none) |
+| `--scroll-r` / `--scroll-s` | Line the request / response view starts at, like a scrolled editor (default: top, or centred on highlights) |
 | `-o` | Output PNG path |
 
 There is no `-T` here. HTTP evidence always renders in a Burp palette, light or dark: a reader recognises a proxy capture at a glance, and a Dracula-tinted pane labelled *Request / Response / Pretty / Raw / Hex* is a screenshot of an application that does not exist.
@@ -209,6 +212,83 @@ Content-Type: application/json
 
 {"access_token": "eyJ..."}
 ```
+
+### Repeater video
+
+```
+pocing video (--manifest seq.json | --dir captures/ | --pair req.http,res.http) [flags]
+```
+
+A finding is often a chain — leak a secret, trade it for a token, call the admin endpoint — and a chain argues better as a recording than as three stills. `pocing video` plays the captures in Burp Repeater (light theme: grey numbered tabs with the active one's orange underline, orange Send, the gear button, Cancel, the history groups, Burp AI — geometry measured from retina captures, colours resolved from the theme Burp itself ships, `burp/theme/LightTheme.json` over `BurpLaf.properties`). The message editors gain the same extra tabs Burp adds: a GraphQL tab when a GraphQL request is detected, a JSON Web Token tab when the request bears a JWT, and Render wakes for images as well as markup. The cursor moves the way a hand does — one fast stroke that lands a few pixels off the tab or the Send button, a beat, a short correction onto it, at Fitts's-law speed, each tab worked at its own pace — hovers, clicks, and reads the request; clicks Send; then waits while the request is in flight, with Send greyed disabled and Cancel live and no spinner, because Burp shows none, for a network delay drawn per step (skewed like real waits, `--min-delay` / `--max-delay` bound it, a step may pin its own with `delay_ms`). The response then replaces the empty pane in one go, the history-back button wakes, and the cursor works down the response in short reading hops, never quite pixel-still. Nothing here timing-wise is fixed: hover, press, reading and waiting all vary per run, and the `--seed` the run prints replays the same performance exactly.
+
+Give the chain one of three ways:
+
+```bash
+# A folder of pairs, played in name order
+pocing video --dir assets/video -o poc.gif
+#   assets/video/01-request.http + 01-response.http, 02-…, 03-…
+
+# A manifest, when steps need names, pinned delays or line ranges
+pocing video --manifest assets/video/manifest.json -o poc.gif
+
+# Pairs spelled out, repeatable, in tab order
+pocing video --pair req1.http,res1.http --pair req2.http,res2.http -o poc.gif
+```
+
+The manifest is JSON; paths resolve beside it, and every field but the two files is optional:
+
+```json
+{ "steps": [
+  { "name": "1", "request": "01-request.http", "response": "01-response.http",
+    "delay_ms": 900, "ns": "1-48", "scroll_s": 14 }
+] }
+```
+
+Output is chosen by extension. A `.gif` needs nothing else installed — still ticks fold into one frame and changed regions are cropped, so a 20-second three-step clip is about half a megabyte. An `.mp4` pipes frames to `ffmpeg` (libx264), and fails loudly when ffmpeg is absent rather than writing something else under that name. `--format frames` writes a PNG sequence for an editor or a hand-run ffmpeg.
+
+Long messages are read by scrolling, the way a person reads them: before Send the cursor wheels down the request (to the end, partway into a very long one — and sometimes, for a very long one, not at all), pauses, and wheels back up; after the response lands it does the same there. `--no-scroll` turns that off. Each step may also choose what the editor shows and where it opens, in the manifest or bundle (`"nr"`, `"ns"`, `"scroll_r"`, `"scroll_s"`) or for every step at once (`--nr` / `--ns`). A recording draws no highlight or mark overlays, because a real Burp screen shows none; `--hr` / `--hs` / `--mark` stay where they belong, on the stills from `pocing http`.
+
+| Flag | Description |
+|------|-------------|
+| `--manifest` / `--dir` / `--pair` / `--bundle` | The chain, exactly one of the four |
+| `--nr` / `--ns` | Request / response lines to show on every step, e.g. `1-20,30` (a step's own `nr`/`ns` wins) |
+| `--no-scroll` | Never scroll long messages; the view stays at each step's `scroll_r`/`scroll_s` |
+| `-o` | Output `.gif` or `.mp4` (default: `poc.gif`), or a folder with `--format frames` |
+| `--fps` | Frames per second (default 30) |
+| `--seed` | Seed for cursor paths and every drawn timing (0 draws one and prints it) |
+| `--min-delay` / `--max-delay` | Network wait bounds, ms (default 450 / 2000) |
+| `--speed` | Playback speed; 2 plays everything twice as fast |
+| `--scale` | Output size against the 2× render (default 0.75; 0.5 is Burp at 1×, 1 is full retina and the sharpest) |
+| `--wrap-width`, `--max-lines`, `--bold`, `--raw-html` | As in `pocing http` |
+| `--click-ripple` | Stamp an expanding ring on each click (off by default: a real recording has none) |
+| `--ffmpeg` | ffmpeg binary for MP4 output |
+
+**The sample chain in `assets/video/`** — leaked secret to token to a 159-line admin user list to a GraphQL query to an HTML dashboard, exercising the whole performance: a request too tall for the view is scrolled before Send, the long response is scrolled through after it lands, the request panel gains its GraphQL and JSON Web Token tabs, and the last step opens mid-response (`scroll_s`) inside a chosen line range (`ns`). The same chain is packed as `assets/example.poc.zip`, the bundle format `pocing curl` writes:
+
+```bash
+pocing video --bundle assets/example.poc.zip --seed 42 -o assets/example-video.gif
+```
+
+![Repeater video](assets/example-video.gif)
+
+The dark Repeater chrome has not been modelled yet, so video is light-only for now; `--theme dark` in `pocing http` is unaffected.
+
+### Capturing a chain with `pocing curl`
+
+```
+pocing curl [-o chain.poc.zip] [--name label] [--new] -- <curl arguments>
+pocing curl --from-file copy-as-curl.txt
+```
+
+Instead of saving captures by hand, perform them: `pocing curl` runs the command (the flags a tester pastes most: `-X -H -d --json -u -b -A -e -k -L -I -G --max-time`; an unknown flag is named in an error, never silently dropped) and appends the raw exchange — binary bodies byte for byte — as the next step of a **bundle**, one compressed `.poc.zip` holding a `manifest.json` and every step's `NN-request.http` / `NN-response.http`. Redirects followed with `-L` become one step per hop, and the time the exchange really took is stored as the step's `delay_ms`, so the video waits as long as your network did. `--from-file` reads a pasted "Copy as cURL" whole, quotes, line continuations and `$'…'` escapes included. Then one command plays the chain:
+
+```bash
+pocing curl -o chain.poc.zip --new -- https://api.example.com/login -H 'Content-Type: application/json' --json '{"user":"a","pass":"b"}'
+pocing curl -o chain.poc.zip -- https://api.example.com/admin/users -H 'Authorization: Bearer …'
+pocing video --bundle chain.poc.zip -o poc.gif
+```
+
+The request side is listed the way Burp lists a curl request (Host first, curl's own headers, then yours, under the protocol the server answered in) and the response body is shown de-chunked under its real `Content-Length`, as Burp shows it; response header order is alphabetical, because Go's client does not retain wire order.
 
 ---
 

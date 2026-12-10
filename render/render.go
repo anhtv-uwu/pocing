@@ -81,6 +81,10 @@ type Config struct {
 	// CaretLine is the line Burp's current-line band sits on in the light
 	// theme: 0 means line 1, negative draws no band.
 	CaretLine int
+	// ScrollLine is the logical line a capped panel starts at, the way a
+	// scrolled editor opens mid-message. It wins over the highlight-centred
+	// default; 0 keeps that default.
+	ScrollLine int
 
 	scroll *scrollState // set by viewport
 
@@ -891,8 +895,10 @@ func Render(cfg *Config) (*image.NRGBA, error) {
 
 	// Asking for marks and getting none is how a useless screenshot reaches a
 	// report. Judge it on the boxes actually drawn, not on whether the line
-	// numbers exist: "7:900-999" names a real line and no real columns.
-	if !cfg.noWarn && len(cfg.HighlightLines) > 0 && len(hlRuns) == 0 {
+	// numbers exist: "7:900-999" names a real line and no real columns. An
+	// explicitly scrolled view may legitimately sit past its highlights (a
+	// video scrolls through them), so it does not warn.
+	if !cfg.noWarn && cfg.ScrollLine <= 0 && len(cfg.HighlightLines) > 0 && len(hlRuns) == 0 {
 		fmt.Fprintf(os.Stderr,
 			"pocing: warning: nothing was marked in %q; the requested lines or columns are not in the output\n",
 			cfg.Title)

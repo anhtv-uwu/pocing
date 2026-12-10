@@ -97,53 +97,44 @@ func TestLightFooter(t *testing.T) {
 	}
 }
 
-// Burp shows a match count at the bottom right of each editor; this renderer
-// does not, because a screenshot has nothing to search and "0 highlights" only
-// invited the reader to wonder what was missed. Nothing may be drawn to the
-// right of the search field, at any panel width, in either theme.
-func TestLightFooterHasNoMatchCount(t *testing.T) {
-	for _, dark := range []bool{false, true} {
-		for _, cols := range []int{20, 40, 68, 71, 73, 100} {
-			img, err := RenderHTTP(&HTTPConfig{Request: "GET / HTTP/1.1\n", Response: "HTTP/1.1 204 No Content\n", WrapWidth: cols, Dark: dark})
-			if err != nil {
-				t.Fatal(err)
+// Burp shows a match count ("0 highlights") right of each editor's search
+// field, and a retina capture of the footer shows it sitting there at the
+// default panel width, so the renderer draws it and the field gives up
+// width for it. (It used to be omitted on purpose; a recording that moves
+// through the real chrome made the omission the more visible choice.)
+func TestLightFooterShowsMatchCount(t *testing.T) {
+	img, err := RenderHTTP(&HTTPConfig{Request: "GET / HTTP/1.1\n", Response: "HTTP/1.1 204 No Content\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ui := BurpLightTheme.UI
+	b := img.Bounds()
+	top := b.Dy() - lightFooterH
+	div := -1
+	for x := b.Dx() / 4; x < 3*b.Dx()/4 && div < 0; x++ {
+		c := img.NRGBAAt(x, 1)
+		full := c != ui.Bg
+		for y := 1; y < b.Dy()-1 && full; y++ {
+			full = img.NRGBAAt(x, y) == c
+		}
+		if full {
+			div = x
+		}
+	}
+	if div < 0 {
+		t.Fatal("no panel divider")
+	}
+	// Ink from the count sits right of where the old full-width field ended.
+	for _, panel := range [][2]int{{0, div}, {div + 1, b.Dx()}} {
+		left, right := panel[0], panel[1]
+		found := false
+		for x := left + (right-left)*3/4; x < right && !found; x++ {
+			for y := top + 20; y < top+lightFooterH-20 && !found; y++ {
+				found = img.NRGBAAt(x, y) == ui.TabText
 			}
-			th := BurpLightTheme
-			if dark {
-				th = BurpTheme
-			}
-			ui := th.UI
-			b := img.Bounds()
-			top := b.Dy() - lightFooterH
-			div := -1
-			// The divider is the one column drawn from top to bottom.
-			for x := b.Dx() / 4; x < 3*b.Dx()/4 && div < 0; x++ {
-				c := img.NRGBAAt(x, 1)
-				full := c != ui.Bg
-				for y := 1; y < b.Dy()-1 && full; y++ { // inside the outline
-					full = img.NRGBAAt(x, y) == c
-				}
-				if full {
-					div = x
-				}
-			}
-			if div < 0 {
-				t.Fatalf("dark=%v cols=%d: no panel divider", dark, cols)
-			}
-			// Each panel is drawn into its own canvas, so both the divider and
-			// the image edge are a panel's right edge.
-			for _, panel := range [][2]int{{0, div}, {div + 1, b.Dx()}} {
-				left, right := panel[0], panel[1]
-				w := right - left
-				fieldR := left + min(lightFooterFieldR, max(w-lightFooterFieldP, lightFooterFieldL+lightFooterFieldW))
-				for x := fieldR + 4; x < right; x++ {
-					for y := top + lightFooterSepH; y < top+lightFooterH-lightFooterSepH; y++ {
-						if got := img.NRGBAAt(x, y); got != ui.Bg {
-							t.Fatalf("dark=%v cols=%d: ink %v at (%d,%d), right of the search field (match count back?)", dark, cols, got, x, y)
-						}
-					}
-				}
-			}
+		}
+		if !found {
+			t.Errorf("panel at %d: no match-count ink right of the search field", left)
 		}
 	}
 }

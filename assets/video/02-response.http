@@ -1,0 +1,17 @@
+HTTP/1.1 200 OK
+Content-Type: application/json
+X-Request-Id: 8b1d0c22-41aa-4cd2-9f0e-2c71aa09bb17
+
+{
+  "id": 1042,
+  "email": "service@web-app.example.com",
+  "display_name": "web_app service account",
+  "role": "service",
+  "scopes": [
+    "read:users",
+    "write:admin"
+  ],
+  "mfa_enabled": false,
+  "created_at": "2024-03-11T08:15:30Z",
+  "last_login_at": "2026-12-10T07:36:41Z"
+}

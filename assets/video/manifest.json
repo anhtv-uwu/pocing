@@ -1,0 +1,27 @@
+{
+  "steps": [
+    {
+      "request": "01-request.http",
+      "response": "01-response.http"
+    },
+    {
+      "request": "02-request.http",
+      "response": "02-response.http",
+      "delay_ms": 900
+    },
+    {
+      "request": "03-request.http",
+      "response": "03-response.http"
+    },
+    {
+      "request": "04-request.http",
+      "response": "04-response.http"
+    },
+    {
+      "request": "05-request.http",
+      "response": "05-response.http",
+      "ns": "1-48",
+      "scroll_s": 14
+    }
+  ]
+}
