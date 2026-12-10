@@ -21,9 +21,18 @@ Forked from upstream commit bf29019. Changes in this fork:
     licence, font/LICENSE-DejaVu.txt) for HTTP message text, and Inter 4.1
     regular and bold (SIL Open Font License 1.1, font/LICENSE-Inter.txt) for
     the HTTP chrome and titles.
+  - Repeater video mode (`pocing video`): a chain of captures rendered as a
+    Burp-light screen recording (GIF, MP4 or PNG frames) with a human-like
+    cursor, drawn network delays and scrolling reads of long messages.
+  - `pocing curl`: performs a pasted curl command and stores the raw exchange
+    in a compressed `.poc.zip` bundle for playback by `pocing video`. Response
+    bodies under a gzip, deflate or brotli Content-Encoding are stored
+    decoded, as Burp's message editor presents them.
   - Hardening: removed the README reference to an external third-party
     integration, pinned GitHub Actions to commit SHAs, release config no longer
     publishes to the upstream repository.
 
-No network, process-execution, telemetry or credential-handling code exists in
-this fork.
+Rendering is fully offline. At the operator's explicit request, `pocing curl`
+performs network requests — handling any credentials in the supplied command
+line exactly as curl would — and MP4 video output invokes a locally installed
+ffmpeg. There is no telemetry.

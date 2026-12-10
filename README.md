@@ -1,20 +1,50 @@
-A CLI tool for generating professional, publication-ready code and HTTP evidence screenshots for security audits, SAST pipelines, MCP servers, and AI agents.
+# pocing
 
-Produces VS Code Dark+-styled PNG images with syntax highlighting, line numbers, file icons, and red highlight overlays — without requiring a browser, Electron, or any GUI dependency. Single self-contained binary with embedded fonts.
+[![CI](https://github.com/anhtv-uwu/pocing/actions/workflows/ci.yml/badge.svg)](https://github.com/anhtv-uwu/pocing/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/anhtv-uwu/pocing)](https://github.com/anhtv-uwu/pocing/releases/latest)
+[![License](https://img.shields.io/github/license/anhtv-uwu/pocing)](LICENSE)
+
+A CLI tool that generates publication-ready code and HTTP evidence for security reports: editor screenshots, Burp Suite–style request/response images, and Repeater-style screen recordings of whole exploit chains — from the terminal, with no browser, Electron, or GUI dependency. Single self-contained binary with embedded fonts.
 
 ---
 
 ## Installation
 
-This fork is distributed as source. Build it locally:
+**Prebuilt binaries** — download the archive for your platform from the [latest release](https://github.com/anhtv-uwu/pocing/releases/latest), extract it, and put `pocing` on your `PATH`. `checksums.txt` in the same release verifies the download.
+
+**With Go:**
 
 ```bash
+go install github.com/anhtv-uwu/pocing@latest
+```
+
+**From source** (Go 1.22+):
+
+```bash
+git clone https://github.com/anhtv-uwu/pocing
 cd pocing
 go build -o pocing .
 ```
 
-Requires Go 1.22+. The Go module path remains `github.com/anhtv-uwu/pocing` for
-compatibility with upstream imports; the executable is named `pocing`.
+MP4 video output additionally needs `ffmpeg` on `PATH`; everything else, GIF included, works with the single binary alone.
+
+---
+
+## Quick start
+
+```bash
+# Burp-style still of one exchange, with the finding boxed in both panels
+pocing http -r assets/request.http -s assets/response.http --hr 7 --hs 7 -o evidence.png
+
+# The bundled five-step sample chain, recorded as a Repeater video
+pocing video --bundle assets/example.poc.zip --seed 42 -o poc.gif
+
+# Capture a live exchange now, replay it as a video later
+pocing curl -o chain.poc.zip --new -- https://api.example.com/me -H 'Authorization: Bearer …'
+pocing video --bundle chain.poc.zip -o poc.gif
+```
+
+Every command prints what it wrote and exits non-zero on failure; `pocing <command> --help` lists all flags.
 
 ---
 
@@ -78,7 +108,7 @@ pocing auth.py -H "42:18-41" -o evidence.png
 pocing auth.py -m "sk_live_4xT9mK2pQrN8vW1" \
   -L "SOLTAU-005 · client secret hardcoded in the mobile build" -o evidence.png
 
-# Highlight with 5 lines of context — ideal for SAST/AI agents
+# Highlight with 5 lines of context — ideal for SAST findings
 pocing auth.py -H 42 -c 5 -o evidence.png
 
 # Non-contiguous lines with gap indicator
@@ -128,7 +158,7 @@ Renders a side-by-side Request / Response pane built to look like Burp Suite's m
 
 HTTP images contain only the Burp-style panels, with no caption strip underneath.
 
-The default is Burp's **light** theme, fitted pixel-by-pixel against a real Burp Suite capture (`compare/compare_v3.py` scores it; `--dark` scores the dark theme): regular-weight DejaVu Sans Mono message text (`--bold` for the heavier cut), header names in navy with near-black values, cookie / query / form parameter names in blue and values in dark red, HTML tags in magenta with blue attributes, Inter Bold titles and Inter chrome, the orange `Pretty` underline, the eye-slash / blue wrap pill / `\n` / menu controls, the layout switch on the Response panel, a grey current-line band, the bottom search toolbar (`?`, gear, previous / next, *Search* field) and the scroll lane. HTML bodies are re-indented the way Burp's Pretty view shows them (`--raw-html` keeps them as sent). Rows word-wrap after a space, or after the `"` that opens an attribute value, with a hanging indent. Long panels are capped at 32 visible rows (`--max-lines`) with a scrollbar thumb positioned on the highlighted rows. `--theme dark` is Burp's macOS **dark** theme: the same layout, chrome and text rendering with every colour measured from a real dark-mode capture (pale-blue start line and header names, grey values, gold HTML tags, periwinkle attributes, green values, the blue wrap pill and layout switch, the `#2f3133` current-line band).
+The default is Burp's **light** theme, fitted pixel-by-pixel against real Burp Suite captures: regular-weight DejaVu Sans Mono message text (`--bold` for the heavier cut), header names in navy with near-black values, cookie / query / form parameter names in blue and values in dark red, HTML tags in magenta with blue attributes, Inter Bold titles and Inter chrome, the orange `Pretty` underline, the eye-slash / blue wrap pill / `\n` / menu controls, the layout switch on the Response panel, a grey current-line band, the bottom search toolbar (`?`, gear, previous / next, *Search* field) and the scroll lane. HTML bodies are re-indented the way Burp's Pretty view shows them (`--raw-html` keeps them as sent). Rows word-wrap after a space, or after the `"` that opens an attribute value, with a hanging indent. Long panels are capped at 32 visible rows (`--max-lines`) with a scrollbar thumb positioned on the highlighted rows. `--theme dark` is Burp's macOS **dark** theme: the same layout, chrome and text rendering with every colour measured from a real dark-mode capture (pale-blue start line and header names, grey values, gold HTML tags, periwinkle attributes, green values, the blue wrap pill and layout switch, the `#2f3133` current-line band).
 
 Message text is DejaVu Sans Mono (Menlo's freely licensed Bitstream Vera ancestor; Menlo itself is not shipped) at Burp's 13px, unhinted, forced onto Burp's 8px cells and with its baseline, x-height, cap and ascender snapped to whole pixels so it reads as compactly as Burp on macOS.
 
@@ -244,7 +274,7 @@ The manifest is JSON; paths resolve beside it, and every field but the two files
 ] }
 ```
 
-Output is chosen by extension. A `.gif` needs nothing else installed — still ticks fold into one frame and changed regions are cropped, so a 20-second three-step clip is about half a megabyte. An `.mp4` pipes frames to `ffmpeg` (libx264), and fails loudly when ffmpeg is absent rather than writing something else under that name. `--format frames` writes a PNG sequence for an editor or a hand-run ffmpeg.
+Output is chosen by extension. A `.gif` needs nothing else installed — still ticks fold into one frame and changed regions are cropped, so a 20-second clip is a megabyte or two at the default scale. An `.mp4` pipes frames to `ffmpeg` (libx264), and fails loudly when ffmpeg is absent rather than writing something else under that name. `--format frames` writes a PNG sequence for an editor or a hand-run ffmpeg.
 
 Long messages are read by scrolling, the way a person reads them: before Send the cursor wheels down the request (to the end, partway into a very long one — and sometimes, for a very long one, not at all), pauses, and wheels back up; after the response lands it does the same there. `--no-scroll` turns that off. Each step may also choose what the editor shows and where it opens, in the manifest or bundle (`"nr"`, `"ns"`, `"scroll_r"`, `"scroll_s"`) or for every step at once (`--nr` / `--ns`). A recording draws no highlight or mark overlays, because a real Burp screen shows none; `--hr` / `--hs` / `--mark` stay where they belong, on the stills from `pocing http`.
 
@@ -290,6 +320,8 @@ pocing video --bundle chain.poc.zip -o poc.gif
 
 The request side is listed the way Burp lists a curl request (Host first, curl's own headers, then yours, under the protocol the server answered in) and the response body is shown de-chunked under its real `Content-Length`, as Burp shows it; response header order is alphabetical, because Go's client does not retain wire order.
 
+**Compatibility notes.** `pocing curl` is a built-in implementation of the curl subset above (clustered short flags and attached values included), not the curl binary — real curl does not need to be installed, but anything outside the subset fails with the flag named rather than being quietly dropped. The notable gaps are multipart uploads (`-F`), client certificates (`--cert`/`--key`/`--cacert`), Digest and NTLM authentication (`-u` is Basic only; pass a finished `Authorization:` header with `-H`), cookie files (`-b` takes the cookie string), and `--proxy` as a flag (the `http_proxy` / `https_proxy` environment variables are honored). Two deliberate differences from real curl: a schemeless host defaults to `https://`, and `--data-urlencode` sends its value raw. The TLS fingerprint is Go's rather than libcurl's, the default `User-Agent` is `curl/8.5.0`, the default timeout is 30 s, and redirects are followed for at most 10 hops. Encodings pocing cannot undo (for example zstd) are stored raw with their header intact.
+
 ---
 
 ## Themes
@@ -330,9 +362,9 @@ Guards against shipping a screenshot that proves nothing:
 
 ## Integration
 
-### MCP server (AI agents)
+### Calling pocing from scripts
 
-`pocing` is designed to be called by MCP servers and AI agents as part of automated security reporting pipelines. The binary is fully autonomous — no dialogs, no GUI, no network access.
+`pocing` is built to be called from scripts and CI pipelines: it is fully non-interactive (no dialogs, no GUI), writes progress and errors to stderr, exits 0 on success and 1 on failure, and is deterministic for fixed input — pass the same `--seed` and a video replays byte-identically.
 
 ```python
 import subprocess
@@ -418,6 +450,7 @@ Icons are rendered using [Symbols Nerd Font](https://www.nerdfonts.com/) embedde
 |---------|---------|
 | [alecthomas/chroma](https://github.com/alecthomas/chroma) | Syntax highlighting (200+ languages) |
 | [alecthomas/kong](https://github.com/alecthomas/kong) | CLI flag parsing |
+| [andybalholm/brotli](https://github.com/andybalholm/brotli) | Brotli decoding for `pocing curl` captures |
 | [golang.org/x/image](https://pkg.go.dev/golang.org/x/image) | Font rendering, image primitives |
 | [golang.org/x/text](https://pkg.go.dev/golang.org/x/text) | Unicode normalisation (NFC/NFD) for accented text |
 
@@ -440,3 +473,4 @@ Third-party licenses:
 - **Symbols Nerd Font**: [MIT License](https://github.com/ryanoasis/nerd-fonts/blob/master/LICENSE)
 - **chroma**: [MIT License](https://github.com/alecthomas/chroma/blob/master/COPYING)
 - **kong**: [MIT License](https://github.com/alecthomas/kong/blob/master/LICENSE)
+- **brotli** (andybalholm/brotli): [MIT License](https://github.com/andybalholm/brotli)
